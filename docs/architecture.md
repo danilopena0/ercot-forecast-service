@@ -95,8 +95,9 @@ different, less careful code path than the model's features would not be a fair
 comparison. The champion/challenger promotion logic in M2 gates on beating these
 columns directly, not on a separately-maintained baseline pipeline.
 
-## Discovered constraint: ERCOT's free public data does not support a 12-month
-   vintage-aware backfill, and the design accepts that rather than hiding it
+## Discovered constraint: ERCOT's free data doesn't support a 12-month vintage backfill
+
+The design accepts that rather than hiding it.
 
 Original plan (see kickoff spec) was a full 12-month backfill for every feature.
 Empirically, `gridstatus.Ercot`'s report-scraper methods split into two very

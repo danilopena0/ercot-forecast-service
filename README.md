@@ -117,7 +117,7 @@ feature snapshot would require post-issue-time data.
 
 Under active development. See milestones below.
 
-- [ ] M1 — Ingestion + features
+- [x] M1 — Ingestion + features
 - [ ] M2 — Train + registry
 - [ ] M3 — Serve + predict
 - [ ] M4 — Evaluate + monitor
@@ -137,3 +137,8 @@ _Filled in at M5. Expect to cover: spike days, DST transitions, ERCOT data revis
 uv sync
 uv run efs ingest --help
 ```
+
+See `notebooks/01_m1_showcase.ipynb` for a walkthrough of what M1 actually produced
+(run against live backfilled data, not synthetic examples): the data-availability
+constraint below, a live proof of the point-in-time join, and the assembled feature
+table.

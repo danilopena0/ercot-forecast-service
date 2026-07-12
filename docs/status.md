@@ -1,7 +1,8 @@
 # Where we are
 
-Last updated during initial M1 build-out. See `README.md` for the milestone
-checklist and `docs/architecture.md` for the reasoning behind the choices below.
+M1 is complete and PR'd (`m1-ingestion-and-features` -> `main`). See `README.md` for
+the milestone checklist and `docs/architecture.md` for the reasoning behind the
+choices below.
 
 ## Done (M1: ingestion + features)
 
@@ -41,6 +42,10 @@ checklist and `docs/architecture.md` for the reasoning behind the choices below.
   retention limits predict them (e.g. `load_forecast` null for the ~168 hours
   outside its ~7-day vintage window) rather than anywhere else — the honest-nulls
   behavior worked as designed.
+- **`notebooks/01_m1_showcase.ipynb`**: an executed (not just written) walkthrough of
+  all of the above against the real backfilled data — the retention-limit split as a
+  chart, a live run of the leak-test scenario, the target price series, a feature
+  null-coverage heatmap by week, and a load-forecast-vs-actual comparison.
 
 ## Key discovery this milestone: ERCOT's free data has a hard retention wall
 
@@ -98,6 +103,16 @@ more data to accumulate.
 - **`fetch_fuel_mix` didn't accept the `end` argument** that `FETCHERS`' uniform
   `(date, end)` calling convention requires, so `efs ingest ercot --dataset
   fuel_mix` would have crashed at runtime. Fixed by accepting and ignoring `end`.
+- **An executed notebook cell leaked a local absolute path into the committed
+  output.** `latest_vintage_asof`'s harmless "sortedness can't be checked" polars
+  `UserWarning` gets captured by Jupyter as cell output text, and that warning's
+  message includes the full file path of wherever the code happens to be checked
+  out. Caught during a pre-PR scan of the diff, not by any automated check. Fixed by
+  suppressing that specific known-benign warning at the source
+  (`efs.features.pit`) and re-executing the notebook. Worth remembering:
+  **executed notebook output is not source code and needs its own privacy scan
+  before it goes into a PR** — warnings, tracebacks, and `repr()`s all happily leak
+  local environment details that plain source never would.
 
 ## Known correctness caveats already identified (not yet fixed)
 
