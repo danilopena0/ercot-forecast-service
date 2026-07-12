@@ -118,18 +118,31 @@ feature snapshot would require post-issue-time data.
 Under active development. See milestones below.
 
 - [x] M1 — Ingestion + features
-- [ ] M2 — Train + registry
-- [ ] M3 — Serve + predict
-- [ ] M4 — Evaluate + monitor
-- [ ] M5 — Dashboard + polish
+- [ ] M2 — End-to-end PoC pipeline (thin slice, run live)
+- [ ] M3 — Train + registry (deepen)
+- [ ] M4 — Serve + predict (deepen)
+- [ ] M5 — Evaluate + monitor (deepen)
+- [ ] M6 — Dashboard + polish
+
+M2 was inserted after M1 rather than jumping straight to a fully-built M3
+(train+registry): given the known data constraint that vintage-aware features
+currently only span the ~1 week ERCOT's free reports retain (see
+`docs/status.md`), the priority is getting a real forecast → actual → score loop
+running end-to-end and *live* as soon as possible, so real monitoring history
+starts accumulating immediately rather than after weeks of building out a fuller
+M3/M4 in isolation. M2 is intentionally thin — one LightGBM quantile model (not a
+tuned one), a minimal promotion check, a `predict` CLI command (no FastAPI yet),
+and an `evaluate` command with the core metrics (pinball loss, coverage, skill vs.
+baseline, one drift check) logged rather than alerted on a webhook. M3-M5 build
+the same surfaces out to what the original spec describes.
 
 ## Model card
 
-_Filled in at M5 once a champion model exists._
+_Filled in at M6 once a champion model exists._
 
 ## Known weaknesses
 
-_Filled in at M5. Expect to cover: spike days, DST transitions, ERCOT data revisions._
+_Filled in at M6. Expect to cover: spike days, DST transitions, ERCOT data revisions._
 
 ## Quickstart
 

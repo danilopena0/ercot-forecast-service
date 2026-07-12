@@ -92,8 +92,9 @@ Seasonal-naive (`dam_price_lag_7d`) and persistence (`dam_price_lag_1d`) are jus
 more columns in the v1 feature table, produced by the same point-in-time-correct join
 path as everything else. This is intentional: a baseline that was computed by a
 different, less careful code path than the model's features would not be a fair
-comparison. The champion/challenger promotion logic in M2 gates on beating these
-columns directly, not on a separately-maintained baseline pipeline.
+comparison. The champion/challenger promotion logic (M2's minimal version, deepened
+in M3) gates on beating these columns directly, not on a separately-maintained
+baseline pipeline.
 
 ## Discovered constraint: ERCOT's free data doesn't support a 12-month vintage backfill
 
@@ -120,8 +121,13 @@ so a service that's been running for 3 months has 3 months of real forecast vint
 growing every day. The alternative — silently only training on price data and
 pretending the other features were backfilled — would be dishonest in exactly the way
 the spec explicitly warns against ("a forecasting service that hides its baseline is
-lying" applies just as much to hiding a data limitation). See `docs/status.md` for
-the current state of this tradeoff and what it means for M2 training data volume.
+lying" applies just as much to hiding a data limitation).
+
+This is also *why* M2 was inserted as a thin, live, end-to-end PoC pipeline rather
+than going straight to a fully-built train+registry milestone: the fastest way to
+grow real vintage coverage is to start running the daily loop now, not to wait
+until the model is more polished. See `docs/status.md` for the current state of
+this and the M2 scope it resolved into.
 
 ## `fetch_rt_spp_year`'s fallback is a deliberate non-fix
 
@@ -139,7 +145,7 @@ year. This trades some mid-year historical gap (only recoverable by fixing/upgra
 
 `ercot-bess-lab`'s backtester needs to consume forecasts from this service.
 The interface is published in this repo's README as a `Protocol`, with a single
-adapter file (`src/efs/serve/forecaster_client.py`, to be added in M3) implementing
+adapter file (`src/efs/serve/forecaster_client.py`, to be added in M4) implementing
 it. No code is vendored between the two repos. This keeps the two projects
 independently deployable and testable — `ercot-bess-lab` only needs to depend on the
 *shape* of a forecast, not on this repo's internals — at the cost of needing to keep

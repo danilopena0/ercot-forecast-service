@@ -59,27 +59,21 @@ practice. Confirmed empirically (not from documentation, which doesn't mention i
 | ERCOT's own temperature forecast | ~30 days |
 | Open-Meteo weather | No limit (proper historical archive product) |
 
-**Why this matters for M2**: the price series (targets + lag/volatility features) has
-real 12-month depth. The forecast-vintage features (load/wind/solar forecast, net
-load) only have the ~1 week of vintages that existed at backfill time, growing by one
-day for every day the live service subsequently runs. A LightGBM model trained today
-would have at most ~1 week of rows with a complete feature set. Two honest options for
-M2, not yet decided:
+**Why this matters**: the price series (targets + lag/volatility features) has real
+12-month depth. The forecast-vintage features (load/wind/solar forecast, net load)
+only have the ~1 week of vintages that existed at backfill time, growing by one day
+for every day the live service subsequently runs. A LightGBM model trained today
+would have at most ~1 week of rows with a complete feature set.
 
-1. Train an initial model on the short window now (proof of mechanism, weak
-   generalization claim), and let it improve day-by-day as the live service
-   accumulates real vintages — the MLOps loop (registry, promotion criteria,
-   retraining triggers) is demonstrated regardless of training-set size.
-2. Delay LightGBM training until enough daily accumulation has happened (multiple
-   weeks), and use M2 to fully build baselines (seasonal-naive, persistence) — which
-   don't need vintage data and do have full 12-month coverage — plus the promotion
-   machinery, with LightGBM slotting in once there's enough data.
-
-Leaning toward (1): it exercises the full loop honestly (a model trained on a week of
-data losing to seasonal-naive on rolling pinball loss is exactly the kind of true,
-undramatic result the spec's "known weaknesses" section should contain) rather than
-delaying the actual point of this repo — showing the monitoring loop — waiting for
-more data to accumulate.
+**Decision**: train now, on the short window, rather than waiting for weeks of
+accumulation. This is why the milestone plan changed (see README "Status") — M2 is
+now a thin, end-to-end PoC pipeline (baselines + one LightGBM model + a minimal
+promotion check + `predict` + `evaluate`, all live) instead of a fully-built
+train+registry milestone. Two reasons: it exercises the full loop honestly (a model
+trained on a week of data losing to seasonal-naive on rolling pinball loss is exactly
+the kind of true, undramatic result the spec's "known weaknesses" section should
+contain), and running the loop live starting now is the fastest way to grow real
+vintage coverage — waiting to build a fuller M3 in isolation would only delay that.
 
 ## Bugs found and fixed while building the feature table against real data
 
@@ -129,12 +123,30 @@ more data to accumulate.
 
 ## Not started
 
-- M2 (train + registry): baselines, LightGBM quantile models, MLflow logging,
-  promotion criteria.
-- M3 (serve + predict): FastAPI app, scheduled batch prediction, the
+- **M2 (end-to-end PoC pipeline, thin, run live)**:
+  - Baselines scored directly off the existing `dam_price_lag_7d` /
+    `dam_price_lag_1d` feature columns — no new code, just pinball-loss scoring.
+  - One LightGBM quantile model (5 quantiles), trained on whatever vintage-complete
+    rows exist today, logged to MLflow (params, metrics, artifact).
+  - Minimal promotion check: champion = the model iff it beats seasonal-naive on
+    rolling pinball loss, else seasonal-naive stays champion. A recorded MLflow
+    tag/note, not a full registry UI.
+  - `efs predict`: writes quantile forecasts for the next issue time to a DuckDB
+    table with model version, feature version, feature snapshot hash, and issue
+    timestamp — no FastAPI yet, that's M4.
+  - `efs evaluate`: once actuals land, scores stored forecasts — pinball loss,
+    interval coverage, skill vs. baseline — plus one drift check (e.g. PSI on
+    `load_forecast`), all logged per the earlier "log only" alerting decision.
+  - Get the loop actually running daily (even if via a manually-triggered or
+    simply-scheduled `ingest` → `predict` → `evaluate` sequence) so real monitoring
+    history starts accumulating now instead of after M3/M4 are fully built.
+- M3 (train + registry, deepen): real promotion criteria beyond "beats naive",
+  challenger comparison, calibration checks, a proper registry UI/CLI.
+- M4 (serve + predict, deepen): FastAPI app, scheduled batch prediction, the
   `forecaster_client.py` adapter for `ercot-bess-lab`.
-- M4 (evaluate + monitor): scoring loop, coverage checks, drift detection, alerting.
-- M5 (dashboard + polish): Streamlit dashboard, Docker Compose, CI, model card,
+- M5 (evaluate + monitor, deepen): full drift detection (PSI/KS across all
+  features), retrain triggers, alerting beyond structured logs.
+- M6 (dashboard + polish): Streamlit dashboard, Docker Compose, CI, model card,
   known-weaknesses writeup, v0.1.0 tag.
 - Docker Compose and GitHub Actions CI are entirely unbuilt — the project currently
   only runs via `uv run efs ...` locally.
