@@ -15,6 +15,7 @@ data/features/**
 !data/features/.gitkeep
 
 mlruns/
+mlruns.db
 mlartifacts/
 *.duckdb
 *.duckdb.wal
