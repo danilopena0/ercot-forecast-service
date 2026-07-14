@@ -151,3 +151,40 @@ independently deployable and testable — `ercot-bess-lab` only needs to depend 
 *shape* of a forecast, not on this repo's internals — at the cost of needing to keep
 the two READMEs' contracts in sync by hand. At two repos, that's a fine tradeoff; it
 would not be at ten.
+
+## M2: the baseline is always scored, never just computed on demand
+
+`efs.predict.batch.predict_for_issue_date` always scores and stores the
+seasonal-naive baseline, whether or not a champion model exists. It would be cheaper
+to only compute the baseline lazily, inside `efs evaluate`, when something needs to
+compare against it. That's deliberately not what happens: storing both means
+`evaluate` scores the model and the baseline from the exact same stored rows, with
+the exact same reproducibility metadata, rather than recomputing the baseline
+through a second code path that could quietly drift from the first. This is the
+same reasoning as "baselines are computed by the same machinery as the model, not
+bolted on" above, applied to storage instead of just feature computation. See
+`docs/m2-training-theory.md` for the scoring theory this supports.
+
+## M2: promotion via MLflow alias, not a registry "stage"
+
+MLflow's older model registry API used fixed lifecycle stages (`Staging`,
+`Production`, `Archived`). The current recommended approach is aliases — named,
+mutable pointers to a specific version, with no fixed vocabulary or lifecycle
+implied. `efs.registry.promote.promote_if_better` sets/moves a single `champion`
+alias. This maps directly onto the one promotion criterion the spec asks for ("beat
+seasonal-naive"), without implying a multi-stage lifecycle (staging review, manual
+production sign-off, etc.) this PoC doesn't have and doesn't need yet. If M3 adds a
+real challenger-vs-champion comparison (not just challenger-vs-baseline), a second
+alias (e.g. `challenger`) is the natural extension — no schema change required,
+since aliases aren't a fixed enum.
+
+## M2: MLflow's tracking backend is SQLite, not the plain filesystem store
+
+The spec asks for "MLflow (local backend)." The obvious literal reading — a bare
+`./mlruns` directory — turned out to be unavailable: MLflow's filesystem tracking
+store is now in maintenance mode and raises on the model registry APIs (aliasing)
+this service depends on. `config.MLFLOW_TRACKING_URI` points at a local SQLite file
+(`sqlite:///mlruns.db`) instead. This is still fully local — one file, no server
+process, nothing to run — so it satisfies the spec's actual intent (no hosted
+tracking service) while using the registry features MLflow's current filesystem
+store doesn't support.

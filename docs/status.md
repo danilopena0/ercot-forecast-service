@@ -1,8 +1,9 @@
 # Where we are
 
-M1 is complete and PR'd (`m1-ingestion-and-features` -> `main`). See `README.md` for
-the milestone checklist and `docs/architecture.md` for the reasoning behind the
-choices below.
+M1 is complete and merged. M2 (end-to-end PoC pipeline) is complete and proven live
+against real data. See `README.md` for the milestone checklist,
+`docs/architecture.md` for the reasoning behind the choices below, and
+`docs/m2-training-theory.md` for the scoring/training theory M2 introduced.
 
 ## Done (M1: ingestion + features)
 
@@ -47,6 +48,42 @@ choices below.
   chart, a live run of the leak-test scenario, the target price series, a feature
   null-coverage heatmap by week, and a load-forecast-vs-actual comparison.
 
+## Done (M2: end-to-end PoC pipeline, thin, run live)
+
+- **Metrics module** (`efs.evaluate.metrics`): `pinball_loss`/`mean_pinball_loss`,
+  `interval_coverage`, and `population_stability_index` (PSI) for drift. Pure
+  functions, unit tested (see `docs/m2-training-theory.md` for the math).
+- **Baseline scoring** (`efs.train.baselines`): seasonal-naive and persistence
+  scored directly off the existing `dam_price_lag_7d`/`dam_price_lag_1d` feature
+  columns via mean pinball loss (point value replicated across all 5 quantiles).
+  Real result: persistence (7.88) beats seasonal-naive (10.61) on the full labeled
+  history — genuinely more autocorrelated day-to-day than week-to-week in this data.
+- **LightGBM quantile model + MLflow** (`efs.train.lightgbm_model`): 5 independent
+  boosters (one per quantile), bundled into a single `QuantileEnsemble` pyfunc model
+  so MLflow's registry versions/aliases them as one logical model. Time-based
+  45-day holdout split. Real result: the model scored 1.40-1.59 mean pinball loss
+  across several training runs, decisively beating both baselines — see "known
+  weaknesses" below for why that number needs a caveat, not a victory lap.
+- **Champion/challenger promotion** (`efs.registry.promote`): sets the MLflow
+  `champion` alias iff the new model beats the best baseline on holdout pinball
+  loss. Proven live: promoted twice (v1, then v2 after a retrain on refreshed data).
+- **`efs predict`**: scores both the seasonal-naive baseline (always) and the
+  current champion (if promoted) for the next issue time, writes quantile forecasts
+  to a DuckDB `forecasts` table with model name/version, feature version, a feature
+  snapshot hash, and issue timestamp. Falls back to baseline-only if no champion has
+  been promoted yet.
+- **`efs evaluate`**: joins stored forecasts to settled actuals, computes mean
+  pinball loss and interval coverage per model, writes to `evaluation_results`
+  (idempotent per issue_time), and runs a PSI drift check on `load_forecast` (a
+  reference/current half-split of available history, not fixed day-count windows —
+  see the docstring in `efs.evaluate.score.check_drift` for why fixed windows don't
+  work yet given the ~7-9 day retention limit). Real result: PSI=0.146, below the
+  0.25 alert threshold, log-only as designed.
+- **Full loop proven live, twice, against real current data**: `ingest` (refresh
+  `dam_spp`) -> `features build` -> `train` -> `predict` -> `evaluate`, run
+  end-to-end. Final clean run: model `v2` scored `avg_pinball_loss=1.40`,
+  `interval_coverage=91.7%` (n=24, target 90%) vs. baseline's `avg_pinball_loss=3.56`.
+
 ## Key discovery this milestone: ERCOT's free data has a hard retention wall
 
 This wasn't in the original plan and changes what "12 months of history" means in
@@ -75,7 +112,7 @@ the kind of true, undramatic result the spec's "known weaknesses" section should
 contain), and running the loop live starting now is the fastest way to grow real
 vintage coverage — waiting to build a fuller M3 in isolation would only delay that.
 
-## Bugs found and fixed while building the feature table against real data
+## Bugs found and fixed during M1 (building the feature table against real data)
 
 - **A join-key-duplication compounding bug turned 8,760 rows into 8.4 million.**
   `_weighted_combine` (weather feature aggregation) sequentially joined 4 per-station
@@ -108,6 +145,49 @@ vintage coverage — waiting to build a fuller M3 in isolation would only delay 
   before it goes into a PR** — warnings, tracebacks, and `repr()`s all happily leak
   local environment details that plain source never would.
 
+## Bugs found and fixed during M2 (training/predicting/evaluating against real data)
+
+- **MLflow's filesystem tracking backend is deprecated and doesn't support the
+  registry aliasing this service depends on.** The literal reading of "MLflow local
+  backend" (a bare `./mlruns` directory) raised `MlflowException: The filesystem
+  tracking backend ... is in maintenance mode` the moment `set_registered_model_alias`
+  was called. Fixed by switching `config.MLFLOW_TRACKING_URI` to a local SQLite file
+  (`sqlite:///mlruns.db`) — still fully local, no server, but supports the registry
+  APIs the current MLflow version actually recommends. See `docs/architecture.md`.
+- **Quantile crossing: 22 of 24 hours (92%) in the first live prediction had at
+  least one quantile crossing** (e.g. predicted median lower than predicted 25th
+  percentile) before this was caught. Root cause: `QuantileEnsemble` trains 5
+  independent LightGBM models with no joint constraint forcing them to agree.
+  Confirmed by direct inspection of raw predictions, not assumed. Fixed with a
+  standard post-hoc correction — sort each row's 5 predicted values and reassign
+  them to quantile levels in order (`efs.predict.batch._enforce_quantile_monotonicity`,
+  unit tested). See `docs/m2-training-theory.md` for why this happens and why
+  sorting is a legitimate fix rather than a hack.
+- **A stale raw-data cache produced a materially different (and much worse) live
+  forecast than a fresh one for the identical `(issue_time, target_hour)`.** The
+  first `efs predict` run for issue date 2026-07-11 was made before `dam_spp` had
+  been refreshed past 2026-07-05, so `dam_price_lag_1d` (yesterday's actual price —
+  one of the model's most directly useful inputs) was null. That forecast's median
+  came out around $14-20 against lag features of $25-32 and actuals of $30-48 —
+  badly miscalibrated. Re-running `predict` after refreshing `dam_spp` (without
+  touching any code) produced a forecast matching the lag features far more
+  closely, and evaluate then showed 91.7% interval coverage against a 90% target.
+  **This was not a code bug — it's exactly why `ingest` must run before `predict`
+  in the daily loop**, and it's the clearest concrete argument yet for actually
+  scheduling the pipeline rather than running it ad hoc. Confirmed by direct
+  A/B comparison of raw model output with the feature stale vs. fresh (see
+  `docs/m2-training-theory.md` "reproducibility metadata" section — the feature
+  snapshot hash is exactly the mechanism that would let you prove this after the
+  fact without needing to remember you'd refreshed data in between).
+- **The evaluate loss for the seasonal-naive baseline can come out as `NaN` for a
+  small number of rows** (observed early on, before the stale-cache issue above was
+  fixed and re-run) — not a bug in `mean_pinball_loss` itself, but a real
+  consequence of `dam_price_lag_7d` occasionally being null (see the known "~6 days
+  null at the tail" caveat below) propagating through the point-replicated-baseline
+  scoring. Not separately fixed here since it's the same underlying data-completeness
+  issue already tracked below, not a new one — flagged so `mean_pinball_loss`'s
+  NaN-in-NaN-out behavior isn't mistaken for a silent miscalculation later.
+
 ## Known correctness caveats already identified (not yet fixed)
 
 - **`fetch_rt_spp_year` falls back silently (with a log warning) for the current
@@ -119,27 +199,26 @@ vintage coverage — waiting to build a fuller M3 in isolation would only delay 
 - **~6 days of `dam_price_lag_1d` and ~7 days of `dam_price_actual` are null at the
   tail of the backfilled range**, not yet root-caused. Plausibly the annual SPP
   archive lagging a few days behind "today" rather than a bug in this codebase, but
-  not confirmed. Worth checking before M2 training if it still looks off.
+  not confirmed. Mitigated in practice (not fixed) during M2 by refreshing `dam_spp`
+  with the rolling `get_spp` window before training/predicting, but the annual
+  archive's own lag is still there and will recur on a fresh checkout.
+- **The M2 holdout evaluation window happened to be an unusually calm 45 days**
+  (std ≈ $10.5/MWh, max $110/MWh) compared to the full training year (std ≈
+  $71.5/MWh, max $1,899/MWh — a real spike). The relative comparison (model beats
+  both baselines) is still fair since all three are scored on the identical
+  window, but the absolute pinball loss numbers (~1.4-1.6) should not be read as
+  "this model handles ERCOT price spikes well" — that's specifically what the
+  holdout didn't test. Walk-forward backtesting across multiple windows, including
+  at least one known spike period, is explicit M3 scope, not done here.
 
 ## Not started
 
-- **M2 (end-to-end PoC pipeline, thin, run live)**:
-  - Baselines scored directly off the existing `dam_price_lag_7d` /
-    `dam_price_lag_1d` feature columns — no new code, just pinball-loss scoring.
-  - One LightGBM quantile model (5 quantiles), trained on whatever vintage-complete
-    rows exist today, logged to MLflow (params, metrics, artifact).
-  - Minimal promotion check: champion = the model iff it beats seasonal-naive on
-    rolling pinball loss, else seasonal-naive stays champion. A recorded MLflow
-    tag/note, not a full registry UI.
-  - `efs predict`: writes quantile forecasts for the next issue time to a DuckDB
-    table with model version, feature version, feature snapshot hash, and issue
-    timestamp — no FastAPI yet, that's M4.
-  - `efs evaluate`: once actuals land, scores stored forecasts — pinball loss,
-    interval coverage, skill vs. baseline — plus one drift check (e.g. PSI on
-    `load_forecast`), all logged per the earlier "log only" alerting decision.
-  - Get the loop actually running daily (even if via a manually-triggered or
-    simply-scheduled `ingest` → `predict` → `evaluate` sequence) so real monitoring
-    history starts accumulating now instead of after M3/M4 are fully built.
+- **The M2 loop still runs manually, not on a schedule.** It's been proven live
+  (twice) via manual `ingest` -> `features build` -> `train` -> `predict` ->
+  `evaluate` invocations, but nothing triggers that sequence automatically yet.
+  Actually scheduling it (cron, or a Claude Code recurring routine) is the natural
+  next step for "real monitoring history accumulates daily" to actually happen
+  without a person remembering to run it — not yet decided which mechanism.
 - M3 (train + registry, deepen): real promotion criteria beyond "beats naive",
   challenger comparison, calibration checks, a proper registry UI/CLI.
 - M4 (serve + predict, deepen): FastAPI app, scheduled batch prediction, the

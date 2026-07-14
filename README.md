@@ -118,7 +118,7 @@ feature snapshot would require post-issue-time data.
 Under active development. See milestones below.
 
 - [x] M1 — Ingestion + features
-- [ ] M2 — End-to-end PoC pipeline (thin slice, run live)
+- [x] M2 — End-to-end PoC pipeline (thin slice, run live)
 - [ ] M3 — Train + registry (deepen)
 - [ ] M4 — Serve + predict (deepen)
 - [ ] M5 — Evaluate + monitor (deepen)
@@ -135,6 +135,14 @@ tuned one), a minimal promotion check, a `predict` CLI command (no FastAPI yet),
 and an `evaluate` command with the core metrics (pinball loss, coverage, skill vs.
 baseline, one drift check) logged rather than alerted on a webhook. M3-M5 build
 the same surfaces out to what the original spec describes.
+
+M2 is done and proven live against real data: a trained LightGBM quantile model
+was promoted to champion (beating both baselines on holdout pinball loss), and a
+full `ingest → features build → train → predict → evaluate` cycle has been run
+end-to-end more than once. See `docs/m2-training-theory.md` for the scoring/
+training theory (pinball loss, quantile crossing, champion/challenger promotion)
+and `docs/status.md` for the concrete results and caveats (the holdout window was
+unusually calm — the model hasn't been tested against a real price spike yet).
 
 ## Model card
 

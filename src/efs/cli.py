@@ -144,24 +144,80 @@ def ingest_backfill(
 
 
 @app.command()
-def train() -> None:
-    """Train baselines + LightGBM quantile models, log to MLflow. (M2)"""
-    typer.echo("Not implemented yet — see M2.")
-    raise typer.Exit(code=1)
+def train(
+    holdout_days: int = typer.Option(
+        None, help="Days held out for time-based validation. Defaults to config.TRAIN_HOLDOUT_DAYS."
+    ),
+) -> None:
+    """Train baselines + a LightGBM quantile model against the current features_v1
+    table, log to MLflow, and run the champion/challenger promotion check."""
+    from efs.config import TRAIN_HOLDOUT_DAYS
+    from efs.features.store import read_feature_table
+    from efs.train.lightgbm_model import train_and_log
+
+    features = read_feature_table()
+    result = train_and_log(features, holdout_days=holdout_days or TRAIN_HOLDOUT_DAYS)
+
+    typer.echo(f"MLflow run: {result['run_id']}  (model version {result['version']})")
+    for name, scores in result["baseline_scores"].items():
+        typer.echo(
+            f"  baseline[{name}]: pinball_loss={scores['mean_pinball_loss']:.4f} (n={scores['n']})"
+        )
+    typer.echo(f"  model:            pinball_loss={result['model_pinball_loss_holdout']:.4f}")
+    if result["promoted"]:
+        typer.echo(f"-> PROMOTED to champion (beat {result['best_baseline_name']})")
+    else:
+        typer.echo(f"-> NOT promoted ({result['best_baseline_name']} remains champion)")
 
 
 @app.command()
-def predict() -> None:
-    """Run the scheduled batch prediction job. (M3)"""
-    typer.echo("Not implemented yet — see M3.")
-    raise typer.Exit(code=1)
+def predict(
+    issue_date: str = typer.Option(
+        None, help="Issue date (YYYY-MM-DD, local). Defaults to the next upcoming issue time."
+    ),
+) -> None:
+    """Score the next 24 target hours with the seasonal-naive baseline (always) and
+    the current champion model (if one has been promoted), and store the quantile
+    forecasts with full reproducibility metadata."""
+    from efs.predict.batch import predict_for_issue_date, predict_next_issue
+    from efs.predict.store import write_forecasts
+
+    forecasts = predict_for_issue_date(issue_date) if issue_date else predict_next_issue()
+    write_forecasts(forecasts)
+
+    issue_time = forecasts["issue_time"][0]
+    typer.echo(f"Wrote {forecasts.shape[0]} forecast rows for issue_time={issue_time}")
+    for row in forecasts.select(["model_name", "model_version"]).unique().to_dicts():
+        typer.echo(f"  - {row['model_name']} v{row['model_version']}")
 
 
 @app.command()
 def evaluate() -> None:
-    """Score past forecasts against actuals, check drift, alert. (M4)"""
-    typer.echo("Not implemented yet — see M4.")
-    raise typer.Exit(code=1)
+    """Score every settled stored forecast against realized actuals (pinball loss,
+    interval coverage), write results, and run the drift check. Structured-log
+    alerting only -- see README "clarifying questions" for why."""
+    from efs.evaluate.score import run_evaluate
+
+    result = run_evaluate()
+    summary = result["summary"]
+
+    if summary.shape[0] == 0:
+        typer.echo("No settled forecasts to score yet.")
+    else:
+        typer.echo(f"Scored {result['scored'].shape[0]} forecast rows:")
+        for row in summary.sort("avg_pinball_loss").to_dicts():
+            typer.echo(
+                f"  {row['model_name']} v{row['model_version']}: "
+                f"avg_pinball_loss={row['avg_pinball_loss']:.4f}  "
+                f"interval_coverage={row['interval_coverage']:.1%}  (n={row['n']})"
+            )
+
+    drift = result["drift"]
+    if drift["skipped"]:
+        typer.echo(f"Drift check skipped for {drift['feature']}: only {drift['n']} rows available.")
+    else:
+        status = "ALERT" if drift["breach"] else "OK"
+        typer.echo(f"Drift check [{status}]: {drift['feature']} PSI={drift['psi']:.4f}")
 
 
 @app.command()

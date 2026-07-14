@@ -32,6 +32,23 @@ QUANTILES: tuple[float, ...] = (0.05, 0.25, 0.5, 0.75, 0.95)
 
 FEATURE_VERSION = "v1"
 
+# SQLite, not the plain filesystem store: MLflow's file-store backend is in
+# maintenance mode and doesn't support the model registry APIs (aliasing, etc.)
+# this service relies on. Still fully local -- one file, no server to run.
+MLFLOW_TRACKING_URI = f"sqlite:///{REPO_ROOT / 'mlruns.db'}"
+MLFLOW_EXPERIMENT = "efs-dam-price"
+REGISTERED_MODEL_NAME = "efs-dam-price-lightgbm"
+
+# Holdout window for the train/test split and the champion-vs-baseline comparison.
+# Time-based, not random -- this is a time series, and a random split would leak
+# future price levels into the training set via features that are highly
+# autocorrelated day to day.
+TRAIN_HOLDOUT_DAYS = 45
+
+# PSI drift threshold: below this, no action; the evaluate loop logs a structured
+# alert above it. 0.25 is the conventional "significant shift" cutoff.
+DRIFT_PSI_ALERT_THRESHOLD = 0.25
+
 
 @dataclass(frozen=True)
 class WeatherStation:
