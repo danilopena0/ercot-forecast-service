@@ -159,7 +159,7 @@ uv sync
 uv run efs ingest --help
 ```
 
-See `notebooks/01_m1_showcase.ipynb` for a walkthrough of what M1 actually produced
-(run against live backfilled data, not synthetic examples): the data-availability
-constraint below, a live proof of the point-in-time join, and the assembled feature
-table.
+See `notebooks/00_project_showcase.ipynb` for a highlight-reel walkthrough across
+both milestones shipped so far (M1 + M2), run live against real data — start there.
+`notebooks/01_m1_showcase.ipynb` and `notebooks/02_m2_poc_pipeline.ipynb` cover each
+milestone in full depth.
